@@ -103,6 +103,21 @@
         </div>
       </div>
 
+      <div class="rows rows--actions">
+        <div class="row">
+          <div class="emoji">🧾</div>
+          <div class="row-text">
+            <label class="row-title" for="playlistExportUrl" title="Downloads a CSV of every track in a SoundCloud set: title, artist, links, download/purchase info, plays and likes.">Download playlist metadata CSV</label>
+            <div class="row-sub">every track in the set, straight to a spreadsheet</div>
+            <div class="genre-input-row">
+              <input type="url" id="playlistExportUrl" class="genre-input" placeholder="soundcloud.com/user/sets/name">
+              <button type="button" id="playlistExportBtn" class="genre-add-btn">csv</button>
+            </div>
+            <div class="export-status" id="playlistExportStatus" role="status" hidden></div>
+          </div>
+        </div>
+      </div>
+
       <div class="scope-section">
         <div class="scope-label" title="Every toggle above only runs on the page types checked here.">where it works</div>
         <div class="scope-row">

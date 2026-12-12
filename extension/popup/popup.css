@@ -363,6 +363,38 @@ h1.brand {
   accent-color: var(--grape);
 }
 
+/* playlist CSV export action - reuses .row/.genre-input/.genre-add-btn */
+.rows--actions {
+  margin-top: 10px;
+}
+
+.genre-add-btn:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.export-status {
+  margin-top: 6px;
+  font-family: 'Space Mono', monospace;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--ink-dim);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.export-status--ok {
+  color: var(--lime);
+}
+
+.export-status--warn {
+  color: var(--orange);
+}
+
+.export-status--error {
+  color: var(--magenta);
+}
+
 footer.pop-foot {
   margin-top: 12px;
   padding-top: 8px;

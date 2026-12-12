@@ -175,7 +175,99 @@
     });
   }
 
+  // "Download playlist metadata CSV" - an action, not a setting. The URL
+  // box pre-fills from the active tab when it's a set page, so it's one
+  // click from there. The actual work runs in the SoundCloud tab's
+  // content script (content/features/playlistExport.js, which has
+  // same-origin access to soundcloud.com and the API helpers), and the
+  // file is saved by background.js - so the download still completes even
+  // if this popup closes mid-export; only this status line is lost.
+  const SET_URL_RE = /^https:\/\/(?:www\.|m\.)?soundcloud\.com\/[^/?#]+\/sets\/[^/?#]+(?:\/s-[A-Za-z0-9]+)?\/?(?:[?#].*)?$/;
+
+  function setExportStatus(text, kind) {
+    const el = document.getElementById('playlistExportStatus');
+    if (!el) return;
+    el.hidden = !text;
+    el.textContent = text || '';
+    el.className = 'export-status' + (kind ? ' export-status--' + kind : '');
+  }
+
+  function getActiveTab() {
+    return new Promise((resolve) => {
+      if (!window.chrome || !chrome.tabs) return resolve(null);
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve((tabs && tabs[0]) || null));
+    });
+  }
+
+  function sendToTab(tabId, message) {
+    return new Promise((resolve) => {
+      chrome.tabs.sendMessage(tabId, message, { frameId: 0 }, (response) => {
+        if (chrome.runtime.lastError) resolve({ ok: false, noReceiver: true, error: chrome.runtime.lastError.message });
+        else resolve(response || { ok: false, error: 'no response from the SoundCloud tab' });
+      });
+    });
+  }
+
+  function describeResult(r) {
+    const lines = [`wrote ${r.rows} row${r.rows === 1 ? '' : 's'} → ${r.filename}`];
+    if (typeof r.trackCount === 'number' && r.trackCount !== r.rows) {
+      lines.push(`heads up: set says ${r.trackCount} tracks`);
+    }
+    if (r.unresolved.length) {
+      const list = r.unresolved.map((u) => `#${u.position}${u.id ? ' (id ' + u.id + ')' : ''}`).join(', ');
+      lines.push(`${r.unresolved.length} track${r.unresolved.length === 1 ? '' : 's'} couldn't be resolved (rows kept, mostly empty): ${list}`);
+    } else {
+      lines.push('0 unresolved tracks');
+    }
+    return lines.join('\n');
+  }
+
+  async function initPlaylistExport() {
+    const input = document.getElementById('playlistExportUrl');
+    const btn = document.getElementById('playlistExportBtn');
+    if (!input || !btn) return;
+
+    const activeTab = await getActiveTab();
+    if (activeTab && SET_URL_RE.test(activeTab.url || '') && !input.value) input.value = activeTab.url;
+
+    async function runExport() {
+      const url = input.value.trim();
+      if (!SET_URL_RE.test(url)) {
+        setExportStatus("that's not a SoundCloud set URL (soundcloud.com/<user>/sets/<name>)", 'error');
+        return;
+      }
+      const tab = await getActiveTab();
+      if (!tab || !/^https:\/\/(?:www\.|m\.)?soundcloud\.com\//.test(tab.url || '')) {
+        setExportStatus('open a soundcloud.com tab first - the export runs from there', 'error');
+        return;
+      }
+      btn.disabled = true;
+      setExportStatus('gathering tracks…');
+      try {
+        const r = await sendToTab(tab.id, { type: 'scsm:export-playlist-csv', url });
+        if (r.ok) {
+          setExportStatus(describeResult(r), r.unresolved.length ? 'warn' : 'ok');
+        } else if (r.noReceiver) {
+          setExportStatus('reload the SoundCloud tab (the extension was updated since it loaded), then try again', 'error');
+        } else {
+          setExportStatus(r.error, 'error');
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    btn.addEventListener('click', runExport);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runExport();
+      }
+    });
+  }
+
   init();
   initGenreInput();
   initHoverEasterEgg();
+  initPlaylistExport();
 })();
