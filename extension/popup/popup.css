@@ -368,6 +368,15 @@ h1.brand {
   margin-top: 10px;
 }
 
+/* .rows sets display:flex, which would otherwise beat the [hidden] attribute */
+.rows--actions[hidden] {
+  display: none;
+}
+
+.rows--actions .row-title {
+  cursor: default;
+}
+
 .genre-add-btn:disabled {
   opacity: 0.5;
   cursor: progress;

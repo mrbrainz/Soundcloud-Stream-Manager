@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>SCSM mock fixture — popup playlist CSV export row self-check</title>
+    <link rel="stylesheet" href="/popup/popup.css" />
+    <style>
+      .fixture-note { color: #888; font-size: 12px; font-family: sans-serif; max-width: 640px; background: #fff; padding: 8px; }
+      #results { font-family: monospace; white-space: pre-wrap; background: #fff; padding: 8px; }
+      .pass { color: #1a7f37; }
+      .fail { color: #cf222e; }
+      iframe { width: 380px; height: 260px; border: 1px solid #ccc; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Two modes. Opened plainly, this page is the RUNNER: it embeds itself
+      twice with ?tab=<active tab url> (a set page, then a non-set page) and
+      asserts on each. Opened with ?tab=, it's the POPUP under test: the
+      export row's markup from popup/popup.html (kept in sync by hand, like
+      popup-selfcheck.html) plus the real popup/popup.js, with chrome.tabs
+      mocked to report that URL as the active tab.
+    -->
+    <div id="popup-under-test" hidden>
+      <div class="popup">
+        <div class="rows rows--actions" id="playlistExportSection" hidden>
+          <div class="row">
+            <div class="emoji">🧾</div>
+            <div class="row-text">
+              <div class="row-title">Download playlist metadata CSV</div>
+              <div class="row-sub">every track in this playlist, straight to a spreadsheet</div>
+              <div class="export-status" id="playlistExportStatus" role="status" hidden></div>
+            </div>
+            <button type="button" id="playlistExportBtn" class="genre-add-btn">csv</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="fixture-note" id="runner-note" hidden>
+      Asserts the popup's "Download playlist metadata CSV" row only appears
+      on a set page and exports the active tab's set with no URL input. See
+      <a href="../README.md">test/README.md</a>.
+    </p>
+    <div id="results" hidden>running…</div>
+
+    <script>
+      const TAB_URL = new URLSearchParams(location.search).get('tab');
+      if (TAB_URL) {
+        document.getElementById('popup-under-test').hidden = false;
+        window.__sent = [];
+        // Installed before chrome-mock.js, which keeps an existing window.chrome.
+        window.chrome = {
+          tabs: {
+            query(q, cb) { setTimeout(() => cb([{ id: 42, url: TAB_URL }]), 0); },
+            sendMessage(tabId, message, options, cb) {
+              window.__sent.push({ tabId, message, options });
+              setTimeout(() => cb({ ok: true, filename: 'playlist-x-2026-12-12.csv', rows: 3, trackCount: 3, unresolved: [] }), 0);
+            },
+          },
+        };
+      }
+    </script>
+    <script src="/test/mocks/chrome-mock.js"></script>
+    <script>
+      if (TAB_URL) {
+        // chrome-mock.js only fills runtime when absent; sendToTab reads lastError.
+        chrome.runtime = chrome.runtime || {};
+        chrome.runtime.lastError = undefined;
+        document.write('<script src="/lib/settings.js"><\/script><script src="/popup/popup.js"><\/script>');
+      }
+    </script>
+    <script>
+      if (!TAB_URL) {
+        (async function () {
+          document.getElementById('runner-note').hidden = false;
+          const out = document.getElementById('results');
+          out.hidden = false;
+          const lines = [];
+          let failures = 0;
+          function check(label, actual, expected) {
+            const ok = JSON.stringify(actual) === JSON.stringify(expected);
+            if (!ok) failures++;
+            lines.push(`${ok ? 'PASS' : 'FAIL'} ${label}` + (ok ? '' : ` — expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`));
+          }
+          function load(tabUrl) {
+            return new Promise((resolve) => {
+              const f = document.createElement('iframe');
+              f.src = location.pathname + '?tab=' + encodeURIComponent(tabUrl);
+              f.onload = () => setTimeout(() => resolve(f.contentWindow), 150);
+              document.body.appendChild(f);
+            });
+          }
+          const visible = (w) => w.getComputedStyle(w.document.getElementById('playlistExportSection')).display !== 'none';
+
+          const SET = 'https://soundcloud.com/djbrainz/sets/28-11-2026/s-lE856g4hQba';
+          const onSet = await load(SET);
+          check('the export row shows when the active tab is a set page', visible(onSet), true);
+          check('there is no URL input any more', onSet.document.querySelector('#playlistExportSection input'), null);
+          onSet.document.getElementById('playlistExportBtn').click();
+          await new Promise((r) => setTimeout(r, 100));
+          check('one click exports the active tab\'s set, to its top frame', onSet.__sent, [
+            { tabId: 42, message: { type: 'scsm:export-playlist-csv', url: SET }, options: { frameId: 0 } },
+          ]);
+          check('the status line reports the rows written', /wrote 3 rows/.test(onSet.document.getElementById('playlistExportStatus').textContent), true);
+
+          const publicSet = await load('https://soundcloud.com/someone/sets/a-public-set?in=x');
+          check('the row shows on a public set URL too', visible(publicSet), true);
+
+          for (const url of [
+            'https://soundcloud.com/feed',
+            'https://soundcloud.com/djbrainz',
+            'https://soundcloud.com/djbrainz/sets',
+            'https://soundcloud.com/djbrainz/some-track',
+            'https://example.com/a/sets/b',
+            'chrome://extensions/',
+          ]) {
+            check(`the row stays hidden on ${url}`, visible(await load(url)), false);
+          }
+
+          out.textContent = lines.join('\n') + `\n\n${failures === 0 ? 'ALL PASSED' : failures + ' FAILED'}`;
+          out.className = failures === 0 ? 'pass' : 'fail';
+          console.log('[SCSM selfcheck]', failures === 0 ? 'ALL PASSED' : failures + ' FAILED', lines);
+        })();
+      }
+    </script>
+  </body>
+</html>
