@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>SCSM mock fixture — playlist metadata CSV export self-check</title>
+    <style>
+      body { font-family: sans-serif; max-width: 760px; margin: 24px auto; }
+      .fixture-note { color: #888; font-size: 12px; }
+      #results { font-family: monospace; white-space: pre-wrap; }
+      .pass { color: #1a7f37; }
+      .fail { color: #cf222e; }
+    </style>
+  </head>
+  <body>
+    <p class="fixture-note">
+      Exercises "Download playlist metadata CSV" end-to-end:
+      <code>content/features/playlistExport.js</code> fetching + parsing a
+      set page's <code>__sc_hydration</code>, resolving stub/null tracks via
+      <code>lib/api.js</code>, building the CSV, and
+      <code>background.js</code> encoding it (UTF-8 BOM, data: URL) for
+      <code>chrome.downloads.download</code>. See
+      <a href="../README.md">test/README.md</a>.
+    </p>
+    <div id="results">running…</div>
+
+    <script src="/test/mocks/chrome-mock.js"></script>
+    <script src="/test/mocks/data.js"></script>
+    <script src="/test/mocks/sc-api-mock.js"></script>
+    <script>
+      // ---- fixture-local mocks: chrome.runtime messaging, chrome.downloads,
+      // the set page HTML and the two api-v2 endpoints the export uses ----
+      (function () {
+        const listeners = [];
+        chrome.runtime.onMessage = { addListener: (fn) => listeners.push(fn) };
+        chrome.runtime.sendMessage = (message, callback) => {
+          let answered = false;
+          const respond = (r) => {
+            if (!answered) { answered = true; setTimeout(() => callback && callback(r), 0); }
+          };
+          listeners.forEach((fn) => fn(message, {}, respond));
+        };
+        window.__downloads = [];
+        chrome.downloads = {
+          download(options, callback) {
+            window.__downloads.push(options);
+            setTimeout(() => callback(window.__downloads.length), 0);
+          },
+        };
+
+        const SET_URL = 'https://soundcloud.com/djbrainz/sets/28-11-2026/s-AbC123';
+        const full = (id, extra) => Object.assign({
+          id, kind: 'track', title: 'Track ' + id, user: { username: 'artist' + id },
+          permalink_url: 'https://soundcloud.com/artist' + id + '/track-' + id,
+          downloadable: false, purchase_url: null, duration: 1000 * id,
+          created_at: '2026-11-0' + id + 'T12:00:00Z', genre: 'UK Garage', playback_count: 10 * id, likes_count: id,
+        }, extra);
+        window.__TRACKS = {
+          1: full(1, {
+            title: 'Tubbs & Lindell - Move Your Body, "VIP" {Free Download}',
+            permalink_url: 'https://soundcloud.com/artist1/track-1?in=djbrainz/sets/28-11-2026/s-AbC123',
+            purchase_url: 'https://artist1.bandcamp.com/track/move',
+          }),
+          2: full(2, { title: 'EVERYBODY *free dl* — Café', purchase_url: 'https://hypeddit.com/x/y' }),
+          3: full(3, { title: 'Piano Loco 26 [dub]', downloadable: true, purchase_url: '', genre: '' }),
+          5: full(5, { title: 'Line\nbreak', downloadable: true, download_url: 'https://api.soundcloud.com/tracks/5/download' }),
+          6: full(6, { title: 'Sixth', genre: undefined, playback_count: undefined }),
+        };
+        // Track 4 is deliberately absent from the API -> stays unresolved.
+
+        function setHtml(playlist) {
+          const hydration = [
+            { hydratable: 'apiClient', data: { id: 'mock-client-id-123' } },
+            { hydratable: 'playlist', data: playlist },
+          ];
+          return `<!DOCTYPE html><html><body><script>window.__sc_hydration = ${JSON.stringify(hydration)};<\/script></body></html>`;
+        }
+
+        window.__pages = {
+          [SET_URL]: setHtml({
+            id: 777, title: '28-11-2026', track_count: 6, secret_token: 's-AbC123',
+            // 1 full, 2 stub, 3 full, 4 stub (API won't know it), null, and
+            // the list is one short of track_count.
+            tracks: [window.__TRACKS[1], { id: 2, kind: 'track' }, window.__TRACKS[3], { id: 4, kind: 'track' }, null],
+          }),
+          'https://soundcloud.com/someone/sets/no-hydration': '<html><body>nothing here</body></html>',
+          'https://soundcloud.com/someone/sets/stub-api-fails': setHtml({
+            id: 888, title: 'Broken', track_count: 1, tracks: [{ id: 2 }],
+          }),
+        };
+        window.__apiCalls = [];
+
+        const prevFetch = window.fetch;
+        window.fetch = function (input, init) {
+          const url = String(input);
+          if (url.startsWith('https://soundcloud.com/')) {
+            const html = window.__pages[url];
+            return Promise.resolve(new Response(html || 'not found', { status: html ? 200 : 404 }));
+          }
+          const u = new URL(url, location.href);
+          if (u.host === 'api-v2.soundcloud.com' && u.pathname === '/tracks') {
+            window.__apiCalls.push(url);
+            if (u.searchParams.get('playlistId') === '888') return Promise.resolve(new Response('{}', { status: 500, statusText: 'Internal Server Error' }));
+            const ids = u.searchParams.get('ids').split(',').map(Number);
+            const body = ids.map((id) => window.__TRACKS[id]).filter(Boolean);
+            return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+          }
+          if (u.host === 'api-v2.soundcloud.com' && u.pathname === '/playlists/777') {
+            window.__apiCalls.push(url);
+            return Promise.resolve(new Response(JSON.stringify({ id: 777, tracks: [1, 2, 3, 4, 5, 6].map((id) => ({ id, kind: 'track' })) }), { status: 200 }));
+          }
+          return prevFetch.apply(this, arguments);
+        };
+        window.__SET_URL = SET_URL;
+      })();
+    </script>
+    <script src="/content/mainWorldBridge.js"></script>
+    <script src="/lib/auth.js"></script>
+    <script src="/lib/api.js"></script>
+    <script src="/content/features/playlistExport.js"></script>
+    <script src="/background.js"></script>
+    <script>
+      (async function () {
+        const out = document.getElementById('results');
+        const lines = [];
+        let failures = 0;
+
+        function check(label, actual, expected) {
+          const ok = JSON.stringify(actual) === JSON.stringify(expected);
+          if (!ok) failures++;
+          lines.push(
+            `${ok ? 'PASS' : 'FAIL'} ${label}` +
+              (ok ? '' : ` — expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`)
+          );
+        }
+        function exportVia(url) {
+          return new Promise((resolve) => chrome.runtime.sendMessage({ type: 'scsm:export-playlist-csv', url }, resolve));
+        }
+        function decodeDataUrl(dataUrl) {
+          const b64 = dataUrl.split(',')[1];
+          const bin = atob(b64);
+          const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+          return { bytes, text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
+        }
+        // Minimal RFC 4180 parser, to prove the output round-trips.
+        function parseCsv(text) {
+          const rows = []; let row = []; let field = ''; let q = false;
+          for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (q) {
+              if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+              else if (c === '"') q = false;
+              else field += c;
+            } else if (c === '"') q = true;
+            else if (c === ',') { row.push(field); field = ''; }
+            else if (c === '\r' && text[i + 1] === '\n') { row.push(field); rows.push(row); row = []; field = ''; i++; }
+            else field += c;
+          }
+          return rows;
+        }
+
+        const X = window.SCSMPlaylistExport;
+
+        // ---- URL validation ----
+        check('a public set URL is accepted', X.isSetUrl('https://soundcloud.com/djbrainz/sets/28-11-2026'), true);
+        check('a private set URL with secret token is accepted', X.isSetUrl('https://soundcloud.com/djbrainz/sets/28-11-2026/s-lE856g4hQba'), true);
+        check('a track URL is rejected', X.isSetUrl('https://soundcloud.com/djbrainz/some-track'), false);
+        check('a non-SoundCloud URL is rejected', X.isSetUrl('https://example.com/a/sets/b'), false);
+
+        // ---- filename ----
+        const d = new Date(2026, 11, 12);
+        check('filename slug comes from the set title', X.makeFilename('28-11-2026', window.__SET_URL, d), 'playlist-28-11-2026-2026-12-12.csv');
+        check('filename slug is sanitised', X.makeFilename('My *Best* Set & Co.', window.__SET_URL, d), 'playlist-my-best-set-co-2026-12-12.csv');
+        check('filename slug falls back to the URL when the title is empty', X.makeFilename('', 'https://soundcloud.com/u/sets/fallback-slug', d), 'playlist-fallback-slug-2026-12-12.csv');
+
+        // ---- full export ----
+        const r = await exportVia(window.__SET_URL);
+        check('export succeeds', r.ok, true);
+        check('one row per track_count position, including the unresolvable ones', r.rows, 6);
+        check('track_count is reported', r.trackCount, 6);
+        check('the API-unknown stub is reported as unresolved, not dropped', r.unresolved, [{ position: 4, id: 4 }]);
+        check('exactly one download was started', window.__downloads.length, 1);
+
+        const dl = window.__downloads[0];
+        check('download filename', dl.filename, X.makeFilename('28-11-2026', window.__SET_URL));
+        check('download uses a base64 data: URL (no createObjectURL in an MV3 service worker)', dl.url.startsWith('data:text/csv;charset=utf-8;base64,'), true);
+        const { bytes, text } = decodeDataUrl(dl.url);
+        check('file starts with a UTF-8 BOM', Array.from(bytes.slice(0, 3)), [0xef, 0xbb, 0xbf]);
+        const body = text.replace(/^﻿/, '');
+        check('lines end in CRLF', body.endsWith('\r\n'), true);
+        check('every field is quoted', body.split('\r\n')[0].startsWith('"position","track_id"'), true);
+        check('the literal strings null/undefined never appear', /null|undefined/.test(body), false);
+
+        const rows = parseCsv(body);
+        check('header row', rows[0], X.COLUMNS);
+        check('1 header + 6 data rows', rows.length, 7);
+        check('row 1: commas, ampersand, quotes and braces survive escaping; query string stripped; purchase_url kept', rows[1], [
+          '1', '1', 'Tubbs & Lindell - Move Your Body, "VIP" {Free Download}', 'artist1',
+          'https://soundcloud.com/artist1/track-1', 'false', '', 'https://artist1.bandcamp.com/track/move',
+          '1000', '2026-11-01T12:00:00Z', 'UK Garage', '10', '1',
+        ]);
+        check('row 2: a stub resolved via /tracks?ids=, with asterisks and non-ASCII intact', rows[2].slice(0, 4), ['2', '2', 'EVERYBODY *free dl* — Café', 'artist2']);
+        check('row 3: downloadable with no download_url -> empty download_url; empty purchase_url/genre stay empty', [rows[3][5], rows[3][6], rows[3][7], rows[3][10]], ['true', '', '', '']);
+        check('row 4: unresolved stub keeps its position and id, everything else empty', rows[4], ['4', '4', '', '', '', '', '', '', '', '', '', '', '']);
+        check('row 5: a null hydration entry is recovered via the playlist id list; embedded newline survives', [rows[5][1], rows[5][2], rows[5][6]], ['5', 'Line\nbreak', 'https://api.soundcloud.com/tracks/5/download']);
+        check('row 6: a position missing from the hydrated list entirely is recovered; missing fields are empty', [rows[6][1], rows[6][10], rows[6][11]], ['6', '', '']);
+
+        const tracksCall = window.__apiCalls.find((u) => u.includes('/tracks?'));
+        check('stubs are resolved in one batched /tracks?ids= call', window.__apiCalls.filter((u) => u.includes('/tracks?')).length, 1);
+        check('the batch passes the set id and secret token so private-set tracks resolve', /playlistId=777/.test(tracksCall) && /playlistSecretToken=s-AbC123/.test(tracksCall), true);
+        check('only the non-hydrated ids are requested', new URL(tracksCall).searchParams.get('ids'), '2,4,5,6');
+
+        // ---- errors ----
+        const notSet = await exportVia('https://soundcloud.com/djbrainz/some-track');
+        check('a non-set URL fails with a clear message', [notSet.ok, /not a SoundCloud set URL/.test(notSet.error)], [false, true]);
+        const noHyd = await exportVia('https://soundcloud.com/someone/sets/no-hydration');
+        check('a page with no hydration data fails with a clear message', [noHyd.ok, /no __sc_hydration/.test(noHyd.error)], [false, true]);
+        const http404 = await exportVia('https://soundcloud.com/someone/sets/does-not-exist');
+        check('a failed page load reports the HTTP status', [http404.ok, /HTTP 404/.test(http404.error)], [false, true]);
+        const apiFail = await exportVia('https://soundcloud.com/someone/sets/stub-api-fails');
+        check('a failed stub-resolve request reports the HTTP status', [apiFail.ok, /HTTP 500/.test(apiFail.error)], [false, true]);
+        check('no extra downloads were started by the failing exports', window.__downloads.length, 1);
+
+        out.textContent = lines.join('\n') + `\n\n${failures === 0 ? 'ALL PASSED' : failures + ' FAILED'}`;
+        out.className = failures === 0 ? 'pass' : 'fail';
+        console.log('[SCSM selfcheck]', failures === 0 ? 'ALL PASSED' : failures + ' FAILED', lines);
+      })();
+    </script>
+  </body>
+</html>

@@ -103,6 +103,19 @@
         </div>
       </div>
 
+      <!-- Only shown while the active tab is a set (playlist/album) page - see initPlaylistExport() in popup.js. -->
+      <div class="rows rows--actions" id="playlistExportSection" hidden>
+        <div class="row">
+          <div class="emoji">🧾</div>
+          <div class="row-text">
+            <div class="row-title" title="Downloads a CSV of every track in the playlist you're looking at: title, artist, links, download/purchase info, plays and likes.">Download playlist metadata CSV</div>
+            <div class="row-sub">every track in this playlist, straight to a spreadsheet</div>
+            <div class="export-status" id="playlistExportStatus" role="status" hidden></div>
+          </div>
+          <button type="button" id="playlistExportBtn" class="genre-add-btn">csv</button>
+        </div>
+      </div>
+
       <div class="scope-section">
         <div class="scope-label" title="Every toggle above only runs on the page types checked here.">where it works</div>
         <div class="scope-row">

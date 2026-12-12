@@ -332,7 +332,79 @@
     });
   }
 
+  // ---- raw batch reads for content/features/playlistExport.js ----
+  // Unlike everything above, these return SoundCloud's RAW track objects
+  // (the CSV export needs fields storeTrack() deliberately drops, e.g.
+  // purchase_url/playback_count/likes_count) and are not cached. They
+  // still go through the same queue/timeout/429-retry path, but report
+  // {ok: false, error} with the HTTP status instead of a bare null, so the
+  // popup can show the user what actually failed.
+  const TRACK_BATCH_SIZE = 50;
+
+  function apiError(res) {
+    return `HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}`;
+  }
+
+  // The set's own id + secret token let SoundCloud return tracks that are
+  // only reachable through a private set (the same params the web app
+  // itself sends when it hydrates a set's stub tracks).
+  function playlistParams(opts) {
+    let qs = '';
+    if (opts.playlistId) qs += `&playlistId=${encodeURIComponent(opts.playlistId)}`;
+    if (opts.secretToken) qs += `&playlistSecretToken=${encodeURIComponent(opts.secretToken)}`;
+    return qs;
+  }
+
+  function enqueueResult(job) {
+    return enqueue(async () => {
+      try {
+        return await job();
+      } catch (e) {
+        return { ok: false, error: e.name === 'AbortError' ? 'request timed out' : e.message || String(e) };
+      }
+    });
+  }
+
+  async function getTracksByIds(ids, opts = {}) {
+    const clientId = opts.clientId || (await waitForClientId());
+    if (!clientId) return { ok: false, error: 'no SoundCloud client_id found' };
+    const batches = [];
+    for (let i = 0; i < ids.length; i += TRACK_BATCH_SIZE) batches.push(ids.slice(i, i + TRACK_BATCH_SIZE));
+    const results = await Promise.all(
+      batches.map((batch) =>
+        enqueueResult(async () => {
+          const url = `${API_BASE}/tracks?ids=${batch.join(',')}${playlistParams(opts)}&client_id=${clientId}&app_locale=en`;
+          const res = await fetchWithRetry(url, { credentials: 'include', headers: window.SCSMAuth.authHeaders() });
+          if (!res.ok) return { ok: false, error: apiError(res) };
+          const body = await res.json();
+          return { ok: true, tracks: Array.isArray(body) ? body : (body && body.collection) || [] };
+        })
+      )
+    );
+    const failed = results.find((r) => !r || !r.ok);
+    if (failed) return { ok: false, error: (failed && failed.error) || 'request failed' };
+    return { ok: true, tracks: results.flatMap((r) => r.tracks) };
+  }
+
+  async function getPlaylistTrackIds(playlistId, opts = {}) {
+    const clientId = opts.clientId || (await waitForClientId());
+    if (!clientId) return { ok: false, error: 'no SoundCloud client_id found' };
+    return enqueueResult(async () => {
+      const token = opts.secretToken ? `&secret_token=${encodeURIComponent(opts.secretToken)}` : '';
+      const res = await fetchWithRetry(`${API_BASE}/playlists/${playlistId}?client_id=${clientId}${token}&app_locale=en`, {
+        credentials: 'include',
+        headers: window.SCSMAuth.authHeaders(),
+      });
+      if (!res.ok) return { ok: false, error: apiError(res) };
+      const body = await res.json();
+      const ids = ((body && body.tracks) || []).map((t) => t && t.id).filter((id) => typeof id === 'number');
+      return { ok: true, ids };
+    });
+  }
+
   window.SCSMApi = {
+    getTracksByIds,
+    getPlaylistTrackIds,
     resolveByPermalinkPath,
     getTrackById,
     getCachedByPermalinkPath,

@@ -16,7 +16,10 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "permissions": ["storage"],
+  "permissions": ["storage", "downloads"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "host_permissions": ["https://soundcloud.com/*", "https://api-v2.soundcloud.com/*"],
   "web_accessible_resources": [
     {
@@ -49,7 +52,8 @@
         "content/features/playlistMembership.js",
         "content/features/hideInPlaylistTracks.js",
         "content/features/hideGenreTracks.js",
-        "content/features/hoverAddGenre.js"
+        "content/features/hoverAddGenre.js",
+        "content/features/playlistExport.js"
       ],
       "run_at": "document_idle",
       "all_frames": true
